@@ -1,1 +1,9 @@
 weather.server.baseUrl=http://localhost:8080
+mcp.server.host=0.0.0.0
+mcp.server.port=8081
+mcp.server.path=/mcp
+# For public deployments, either disable DNS rebinding protection
+# or provide the public hostnames/IPs that clients will use.
+mcp.server.enableDnsRebindingProtection=false
+# mcp.server.allowedHosts=example.com,api.example.com,203.0.113.10
+# mcp.server.allowedOrigins=https://inspector.example.com

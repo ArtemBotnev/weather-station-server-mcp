@@ -8,13 +8,14 @@ import com.artembotnev.mcp.weatherstation.serialization.AppJson
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.ContentType
 import io.ktor.serialization.kotlinx.json.json
-import io.modelcontextprotocol.kotlin.sdk.server.StdioServerTransport
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
-import kotlinx.io.asSink
-import kotlinx.io.buffered
-import io.ktor.utils.io.streams.asInput
+import io.ktor.server.cio.CIO as ServerCIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 
 fun main() {
     val config = PropertiesConfigLoader().load()
@@ -25,22 +26,35 @@ fun main() {
         json = AppJson.instance,
     )
     val service = WeatherStationService(weatherStationClient)
-    val server = WeatherStationMcpServer(service, AppJson.instance).create()
-    val transport = StdioServerTransport(
-        System.`in`.asInput(),
-        System.out.asSink().buffered(),
+    val engine = embeddedServer(
+        factory = ServerCIO,
+        host = config.mcpServerHost,
+        port = config.mcpServerPort,
     ) {
+        routing {
+            get("/health") {
+                call.respondText("OK", ContentType.Text.Plain)
+            }
+        }
+
+        mcpStreamableHttp(
+            path = config.mcpServerPath,
+            enableDnsRebindingProtection = config.mcpEnableDnsRebindingProtection,
+            allowedHosts = config.mcpAllowedHosts,
+            allowedOrigins = config.mcpAllowedOrigins,
+        ) {
+            createMcpServer(service)
+        }
     }
 
-    httpClient.use {
-        runBlocking {
-            val session = server.createSession(transport)
-            val done = Job()
-            session.onClose {
-                done.complete()
-            }
-            done.join()
-        }
+    println(
+        "Weather Station MCP listening on http://${config.mcpServerHost}:${config.mcpServerPort}${config.mcpServerPath}",
+    )
+
+    try {
+        engine.start(wait = true)
+    } finally {
+        httpClient.close()
     }
 }
 
@@ -49,3 +63,6 @@ private fun createHttpClient(): HttpClient = HttpClient(CIO) {
         json(AppJson.instance)
     }
 }
+
+private fun createMcpServer(service: WeatherStationService) =
+    WeatherStationMcpServer(service, AppJson.instance).create()

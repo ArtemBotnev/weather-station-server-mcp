@@ -13,11 +13,12 @@ repositories {
 }
 
 dependencies {
-    implementation(platform("io.ktor:ktor-bom:3.3.3"))
+    implementation(platform("io.ktor:ktor-bom:3.4.3"))
     implementation("io.modelcontextprotocol:kotlin-sdk-server:0.13.0")
     implementation("io.ktor:ktor-client-cio")
     implementation("io.ktor:ktor-client-content-negotiation")
     implementation("io.ktor:ktor-serialization-kotlinx-json-jvm")
+    implementation("io.ktor:ktor-server-cio")
     runtimeOnly("org.slf4j:slf4j-simple:2.0.18")
 
     testImplementation(kotlin("test"))
