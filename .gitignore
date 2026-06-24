@@ -44,3 +44,9 @@ bin/
 ### Mac OS ###
 .DS_Store
 local.properties
+
+### Generated weather archive ###
+weather-archive.json
+weather-archive.json.tmp
+weather-archive-*.json
+weather-archive-*.json.tmp

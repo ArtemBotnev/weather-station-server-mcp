@@ -1,8 +1,10 @@
 package com.artembotnev.mcp.weatherstation.mcp
 
+import com.artembotnev.mcp.weatherstation.application.OutdoorWeatherReportService
 import com.artembotnev.mcp.weatherstation.application.WeatherStationService
 import com.artembotnev.mcp.weatherstation.model.Device
 import com.artembotnev.mcp.weatherstation.model.MeasurementResponse
+import com.artembotnev.mcp.weatherstation.model.OutdoorWeatherReport
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -24,6 +26,7 @@ import kotlinx.serialization.builtins.ListSerializer
 
 class WeatherStationMcpServer(
     private val service: WeatherStationService,
+    private val outdoorWeatherReportService: OutdoorWeatherReportService,
     private val json: Json,
 ) {
     private val resultFactory = ToolResultFactory(json)
@@ -130,6 +133,34 @@ class WeatherStationMcpServer(
                 resultFactory.success(summary, analytics)
             }
         }
+
+        server.addTool(
+            name = "get_outdoor_weather_report",
+            description = "Returns the latest outdoor weather measurement, 30-minute and 24-hour summaries, and clothing recommendation.",
+            inputSchema = ToolSchema(
+                properties = buildJsonObject {
+                    putJsonObject("deviceName") {
+                        put("type", "string")
+                        put("description", "Optional exact device name. If omitted or not found, the first device from /devices is used.")
+                    }
+                },
+            ),
+            toolAnnotations = ToolAnnotations(
+                title = "Get outdoor weather report",
+                readOnlyHint = true,
+                idempotentHint = true,
+                openWorldHint = true,
+            ),
+        ) { request ->
+            runTool {
+                val deviceName = request.optionalString("deviceName")
+                val report = outdoorWeatherReportService.getReport(deviceName)
+                resultFactory.success(
+                    summary = buildOutdoorWeatherSummary(report),
+                    payload = json.encodeToJsonElement(OutdoorWeatherReport.serializer(), report),
+                )
+            }
+        }
     }
 
     private suspend inline fun runTool(crossinline block: suspend () -> CallToolResult): CallToolResult {
@@ -151,5 +182,27 @@ class WeatherStationMcpServer(
     private fun CallToolRequest.optionalBoolean(name: String): Boolean? {
         return arguments?.get(name)?.jsonPrimitive?.booleanOrNull
             ?: arguments?.get(name)?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
+    }
+
+    private fun CallToolRequest.optionalString(name: String): String? {
+        return arguments?.get(name)?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun buildOutdoorWeatherSummary(report: OutdoorWeatherReport): String {
+        return buildString {
+            append("Selected device ")
+            append(report.selectedDevice.name)
+            append(" (")
+            append(report.selectionStrategy)
+            append("). Latest outdoor weather: ")
+            append(report.latest.temperatureCelsius)
+            append(" °C, ")
+            append(report.latest.humidityPercent)
+            append("% humidity, ")
+            append(report.latest.pressureValue)
+            append(' ')
+            append(report.latest.pressureUnit)
+            append(".")
+        }
     }
 }

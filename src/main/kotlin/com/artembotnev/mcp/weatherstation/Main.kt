@@ -1,10 +1,13 @@
 package com.artembotnev.mcp.weatherstation
 
+import com.artembotnev.mcp.weatherstation.application.OutdoorWeatherReportService
+import com.artembotnev.mcp.weatherstation.application.WeatherArchiveCollector
 import com.artembotnev.mcp.weatherstation.application.WeatherStationService
 import com.artembotnev.mcp.weatherstation.client.WeatherStationHttpClient
 import com.artembotnev.mcp.weatherstation.config.PropertiesConfigLoader
 import com.artembotnev.mcp.weatherstation.mcp.WeatherStationMcpServer
 import com.artembotnev.mcp.weatherstation.serialization.AppJson
+import com.artembotnev.mcp.weatherstation.storage.WeatherArchiveRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -16,9 +19,16 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
+import java.time.Clock
+import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 fun main() {
     val config = PropertiesConfigLoader().load()
+    val clock = Clock.systemUTC()
     val httpClient = createHttpClient()
     val weatherStationClient = WeatherStationHttpClient(
         baseUrl = config.weatherServerBaseUrl,
@@ -26,6 +36,23 @@ fun main() {
         json = AppJson.instance,
     )
     val service = WeatherStationService(weatherStationClient)
+    val repository = WeatherArchiveRepository(
+        storageFile = config.weatherArchiveStorageFile,
+        json = AppJson.instance,
+        clock = clock,
+    )
+    val collector = WeatherArchiveCollector(
+        weatherStationService = service,
+        repository = repository,
+        pollInterval = Duration.ofMinutes(config.weatherArchivePollIntervalMinutes),
+    )
+    val outdoorWeatherReportService = OutdoorWeatherReportService(
+        weatherStationService = service,
+        collector = collector,
+        repository = repository,
+    )
+    val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    collector.start(backgroundScope)
     val engine = embeddedServer(
         factory = ServerCIO,
         host = config.mcpServerHost,
@@ -43,7 +70,7 @@ fun main() {
             allowedHosts = config.mcpAllowedHosts,
             allowedOrigins = config.mcpAllowedOrigins,
         ) {
-            createMcpServer(service)
+            createMcpServer(service, outdoorWeatherReportService)
         }
     }
 
@@ -54,6 +81,7 @@ fun main() {
     try {
         engine.start(wait = true)
     } finally {
+        backgroundScope.cancel()
         httpClient.close()
     }
 }
@@ -64,5 +92,11 @@ private fun createHttpClient(): HttpClient = HttpClient(CIO) {
     }
 }
 
-private fun createMcpServer(service: WeatherStationService) =
-    WeatherStationMcpServer(service, AppJson.instance).create()
+private fun createMcpServer(
+    service: WeatherStationService,
+    outdoorWeatherReportService: OutdoorWeatherReportService,
+) = WeatherStationMcpServer(
+    service = service,
+    outdoorWeatherReportService = outdoorWeatherReportService,
+    json = AppJson.instance,
+).create()
