@@ -17,7 +17,8 @@ class PropertiesConfigLoaderTest {
 
         assertEquals("http://localhost:8080", config.weatherServerBaseUrl)
         assertEquals(5L, config.weatherArchivePollIntervalMinutes)
-        assertEquals("build/weather-archive.json", config.weatherArchiveStorageFile)
+        assertEquals(7L, config.weatherArchiveRetentionDays)
+        assertEquals("data_storage/weather-archive.json", config.weatherArchiveStorageFile)
         assertEquals("0.0.0.0", config.mcpServerHost)
         assertEquals(8081, config.mcpServerPort)
         assertEquals("/mcp", config.mcpServerPath)
@@ -34,6 +35,7 @@ class PropertiesConfigLoaderTest {
             """
             weather.server.baseUrl=http://localhost:8080/
             weather.archive.pollIntervalMinutes=10
+            weather.archive.retentionDays=14
             weather.archive.storageFile=/tmp/weather.json
             mcp.server.host=127.0.0.1
             mcp.server.port=9090
@@ -47,6 +49,7 @@ class PropertiesConfigLoaderTest {
         val config = PropertiesConfigLoader(configFile.toString()).load()
 
         assertEquals(10L, config.weatherArchivePollIntervalMinutes)
+        assertEquals(14L, config.weatherArchiveRetentionDays)
         assertEquals("/tmp/weather.json", config.weatherArchiveStorageFile)
         assertEquals("127.0.0.1", config.mcpServerHost)
         assertEquals(9090, config.mcpServerPort)

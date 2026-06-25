@@ -1,7 +1,10 @@
 package com.artembotnev.mcp.weatherstation
 
+import com.artembotnev.mcp.weatherstation.application.MarkdownReportFileService
 import com.artembotnev.mcp.weatherstation.application.OutdoorWeatherReportService
+import com.artembotnev.mcp.weatherstation.application.SavedReportQueryService
 import com.artembotnev.mcp.weatherstation.application.WeatherArchiveCollector
+import com.artembotnev.mcp.weatherstation.application.WeatherPeriodSummaryService
 import com.artembotnev.mcp.weatherstation.application.WeatherStationService
 import com.artembotnev.mcp.weatherstation.client.WeatherStationHttpClient
 import com.artembotnev.mcp.weatherstation.config.PropertiesConfigLoader
@@ -40,6 +43,7 @@ fun main() {
         storageFile = config.weatherArchiveStorageFile,
         json = AppJson.instance,
         clock = clock,
+        retention = Duration.ofDays(config.weatherArchiveRetentionDays),
     )
     val collector = WeatherArchiveCollector(
         weatherStationService = service,
@@ -51,6 +55,14 @@ fun main() {
         collector = collector,
         repository = repository,
     )
+    val weatherPeriodSummaryService = WeatherPeriodSummaryService(
+        weatherStationService = service,
+        collector = collector,
+        repository = repository,
+        clock = Clock.systemDefaultZone(),
+    )
+    val markdownReportFileService = MarkdownReportFileService()
+    val savedReportQueryService = SavedReportQueryService()
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     collector.start(backgroundScope)
     val engine = embeddedServer(
@@ -70,7 +82,13 @@ fun main() {
             allowedHosts = config.mcpAllowedHosts,
             allowedOrigins = config.mcpAllowedOrigins,
         ) {
-            createMcpServer(service, outdoorWeatherReportService)
+            createMcpServer(
+                service,
+                outdoorWeatherReportService,
+                weatherPeriodSummaryService,
+                markdownReportFileService,
+                savedReportQueryService,
+            )
         }
     }
 
@@ -95,8 +113,14 @@ private fun createHttpClient(): HttpClient = HttpClient(CIO) {
 private fun createMcpServer(
     service: WeatherStationService,
     outdoorWeatherReportService: OutdoorWeatherReportService,
+    weatherPeriodSummaryService: WeatherPeriodSummaryService,
+    markdownReportFileService: MarkdownReportFileService,
+    savedReportQueryService: SavedReportQueryService,
 ) = WeatherStationMcpServer(
     service = service,
     outdoorWeatherReportService = outdoorWeatherReportService,
+    weatherPeriodSummaryService = weatherPeriodSummaryService,
+    markdownReportFileService = markdownReportFileService,
+    savedReportQueryService = savedReportQueryService,
     json = AppJson.instance,
 ).create()

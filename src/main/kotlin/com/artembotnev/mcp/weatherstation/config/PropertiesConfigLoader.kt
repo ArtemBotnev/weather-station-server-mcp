@@ -8,6 +8,7 @@ import kotlin.io.path.exists
 private const val DEFAULT_PROPERTIES_FILE = "local.properties"
 private const val WEATHER_SERVER_BASE_URL = "weather.server.baseUrl"
 private const val WEATHER_ARCHIVE_POLL_INTERVAL_MINUTES = "weather.archive.pollIntervalMinutes"
+private const val WEATHER_ARCHIVE_RETENTION_DAYS = "weather.archive.retentionDays"
 private const val WEATHER_ARCHIVE_STORAGE_FILE = "weather.archive.storageFile"
 private const val MCP_SERVER_HOST = "mcp.server.host"
 private const val MCP_SERVER_PORT = "mcp.server.port"
@@ -21,7 +22,8 @@ private const val DEFAULT_MCP_SERVER_PORT = 8081
 private const val DEFAULT_MCP_SERVER_PATH = "/mcp"
 private const val DEFAULT_MCP_DNS_REBINDING_PROTECTION = false
 private const val DEFAULT_WEATHER_ARCHIVE_POLL_INTERVAL_MINUTES = 5L
-private const val DEFAULT_WEATHER_ARCHIVE_STORAGE_FILE = "build/weather-archive.json"
+private const val DEFAULT_WEATHER_ARCHIVE_RETENTION_DAYS = 7L
+private const val DEFAULT_WEATHER_ARCHIVE_STORAGE_FILE = "data_storage/weather-archive.json"
 
 class PropertiesConfigLoader(
     private val propertiesFile: String = DEFAULT_PROPERTIES_FILE,
@@ -39,6 +41,8 @@ class PropertiesConfigLoader(
         val baseUrl = properties.getRequired(WEATHER_SERVER_BASE_URL)
         val weatherArchivePollIntervalMinutes = properties.parseLong(WEATHER_ARCHIVE_POLL_INTERVAL_MINUTES)
             ?: DEFAULT_WEATHER_ARCHIVE_POLL_INTERVAL_MINUTES
+        val weatherArchiveRetentionDays = properties.parseLong(WEATHER_ARCHIVE_RETENTION_DAYS)
+            ?: DEFAULT_WEATHER_ARCHIVE_RETENTION_DAYS
         val weatherArchiveStorageFile = properties.getOptional(WEATHER_ARCHIVE_STORAGE_FILE)
             ?.trim()
             .orEmpty()
@@ -57,10 +61,14 @@ class PropertiesConfigLoader(
         require(weatherArchivePollIntervalMinutes > 0) {
             "Property '$WEATHER_ARCHIVE_POLL_INTERVAL_MINUTES' must be greater than 0."
         }
+        require(weatherArchiveRetentionDays > 0) {
+            "Property '$WEATHER_ARCHIVE_RETENTION_DAYS' must be greater than 0."
+        }
 
         return AppConfig(
             weatherServerBaseUrl = baseUrl.trim().trimEnd('/'),
             weatherArchivePollIntervalMinutes = weatherArchivePollIntervalMinutes,
+            weatherArchiveRetentionDays = weatherArchiveRetentionDays,
             weatherArchiveStorageFile = weatherArchiveStorageFile,
             mcpServerHost = mcpServerHost,
             mcpServerPort = mcpServerPort,

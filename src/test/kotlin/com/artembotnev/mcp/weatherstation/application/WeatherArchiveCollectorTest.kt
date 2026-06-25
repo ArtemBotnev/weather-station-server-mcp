@@ -2,7 +2,8 @@ package com.artembotnev.mcp.weatherstation.application
 
 import com.artembotnev.mcp.weatherstation.client.WeatherStationHttpClient
 import com.artembotnev.mcp.weatherstation.model.Device
-import com.artembotnev.mcp.weatherstation.model.OutdoorWeatherSample
+import com.artembotnev.mcp.weatherstation.model.Measure
+import com.artembotnev.mcp.weatherstation.model.MeasurementResponse
 import com.artembotnev.mcp.weatherstation.serialization.AppJson
 import com.artembotnev.mcp.weatherstation.storage.WeatherArchiveRepository
 import io.ktor.client.HttpClient
@@ -27,7 +28,7 @@ import kotlin.test.assertEquals
 
 class WeatherArchiveCollectorTest {
     @Test
-    fun `collectAllDevicesOnce stores outdoor sample in json archive`() = runTest {
+    fun `collectAllDevicesOnce stores full measurement snapshot in json archive`() = runTest {
         val repository = createRepository(clock = fixedClock("2026-06-24T12:00:00Z"))
         val weatherService = WeatherStationService(
             WeatherStationHttpClient(
@@ -93,28 +94,17 @@ class WeatherArchiveCollectorTest {
 
         collector.collectAllDevicesOnce()
 
-        val archive = repository.readArchive()
-        val sample = archive.devices.single().samples.single()
-        assertEquals(21.5, sample.temperatureCelsius)
-        assertEquals(63.0, sample.humidityPercent)
-        assertEquals(748.0, sample.pressureValue)
-        assertEquals("mmHg", sample.pressureUnit)
+        val snapshot = repository.readArchive().devices.single().snapshots.single()
+        assertEquals("2026-06-24T14:00:00+02:00", snapshot.timestamp)
+        assertEquals(2, snapshot.timeZoneHours)
+        assertEquals(3, snapshot.measures.size)
+        assertEquals("Temperature", snapshot.measures.first().measureName)
     }
 
     @Test
-    fun `collectDeviceOnce reuses last archived pressure when fresh batch has no pressure`() = runTest {
+    fun `collectDeviceOnce stores snapshot even when pressure is missing`() = runTest {
         val repository = createRepository(clock = fixedClock("2026-06-24T12:10:00Z"))
         val device = Device(id = 1, type = "ESP-32", name = "Yard", location = "House")
-        repository.upsertSample(
-            device = device,
-            sample = OutdoorWeatherSample(
-                timestamp = "2026-06-24T12:00:00Z",
-                temperatureCelsius = 20.0,
-                humidityPercent = 60.0,
-                pressureValue = 747.0,
-                pressureUnit = "mmHg",
-            ),
-        )
         val weatherService = WeatherStationService(
             WeatherStationHttpClient(
                 baseUrl = "http://localhost:8080",
@@ -167,10 +157,9 @@ class WeatherArchiveCollectorTest {
 
         collector.collectDeviceOnce(device)
 
-        val samples = repository.readArchive().devices.single().samples
-        assertEquals(2, samples.size)
-        assertEquals(747.0, samples.last().pressureValue)
-        assertEquals("mmHg", samples.last().pressureUnit)
+        val snapshot = repository.readArchive().devices.single().snapshots.single()
+        assertEquals(2, snapshot.measures.size)
+        assertEquals(listOf("Temperature", "Humidity"), snapshot.measures.map { it.measureName })
     }
 
     private fun createRepository(clock: Clock): WeatherArchiveRepository {

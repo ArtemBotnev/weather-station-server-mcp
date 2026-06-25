@@ -50,3 +50,5 @@ weather-archive.json
 weather-archive.json.tmp
 weather-archive-*.json
 weather-archive-*.json.tmp
+data_storage/
+reports/

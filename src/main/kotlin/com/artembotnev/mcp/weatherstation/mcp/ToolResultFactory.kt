@@ -14,12 +14,17 @@ class ToolResultFactory(
     fun success(
         summary: String,
         payload: JsonElement,
+        detailsText: String? = null,
     ): CallToolResult {
-        val prettyPayload = json.encodeToString(JsonElement.serializer(), payload)
-        val message = if (prettyPayload == "\"OK\"") {
-            summary
+        val message = if (detailsText != null) {
+            "$summary\n\n$detailsText"
         } else {
-            "$summary\n\n$prettyPayload"
+            val prettyPayload = json.encodeToString(JsonElement.serializer(), payload)
+            if (prettyPayload == "\"OK\"") {
+                summary
+            } else {
+                "$summary\n\n$prettyPayload"
+            }
         }
 
         return CallToolResult(

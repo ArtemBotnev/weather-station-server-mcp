@@ -1,9 +1,12 @@
 package com.artembotnev.mcp.weatherstation.application
 
+import com.artembotnev.mcp.weatherstation.model.ArchivedMeasurementSnapshot
 import com.artembotnev.mcp.weatherstation.model.Device
+import com.artembotnev.mcp.weatherstation.model.Measure
 import com.artembotnev.mcp.weatherstation.model.MeasurementAggregate
 import com.artembotnev.mcp.weatherstation.model.OutdoorWeatherReport
 import com.artembotnev.mcp.weatherstation.model.OutdoorWeatherSample
+import com.artembotnev.mcp.weatherstation.model.WeatherArchive
 import com.artembotnev.mcp.weatherstation.model.WeatherArchiveDevice
 import com.artembotnev.mcp.weatherstation.model.WeatherWindowSummary
 import com.artembotnev.mcp.weatherstation.storage.WeatherArchiveRepository
@@ -25,13 +28,18 @@ class OutdoorWeatherReportService(
         require(availableDevices.isNotEmpty()) { "No weather station devices are available." }
 
         val (device, selectionStrategy) = resolveDevice(availableDevices, deviceName)
-        if (repository.findDevice(device.id)?.samples.isNullOrEmpty()) {
+        if (repository.findDevice(device.id)?.snapshots.isNullOrEmpty()) {
             collector.collectDeviceOnce(device)
         }
 
         val deviceArchive = repository.findDevice(device.id)
             ?: error("Weather archive for device ${device.id} (${device.name}) is empty.")
-        val latest = deviceArchive.samples.maxByOrNull(::sampleTimestamp)
+        val samples = buildOutdoorSamples(deviceArchive)
+        require(samples.isNotEmpty()) {
+            "No temperature and humidity samples are available for device ${device.id} (${device.name})."
+        }
+
+        val latest = samples.maxByOrNull(::sampleTimestamp)
             ?: error("Weather archive for device ${device.id} (${device.name}) is empty.")
         val windowEnd = sampleTimestamp(latest)
 
@@ -40,8 +48,8 @@ class OutdoorWeatherReportService(
             selectionStrategy = selectionStrategy,
             selectedDevice = deviceArchive.toDevice(),
             latest = latest,
-            last30Minutes = summarize(deviceArchive, windowEnd, Duration.ofMinutes(30)),
-            last24Hours = summarize(deviceArchive, windowEnd, Duration.ofHours(24)),
+            last30Minutes = summarize(samples, windowEnd, Duration.ofMinutes(30)),
+            last24Hours = summarize(samples, windowEnd, Duration.ofHours(24)),
             clothingRecommendation = buildRecommendation(latest),
         )
     }
@@ -52,7 +60,7 @@ class OutdoorWeatherReportService(
         }
     }
 
-    private suspend fun loadAvailableDevices(archive: com.artembotnev.mcp.weatherstation.model.WeatherArchive): List<Device> {
+    private suspend fun loadAvailableDevices(archive: WeatherArchive): List<Device> {
         return runCatching { weatherStationService.listDevices() }
             .getOrElse {
                 archive.devices.map { it.toDevice() }
@@ -76,38 +84,82 @@ class OutdoorWeatherReportService(
         }
     }
 
+    private fun buildOutdoorSamples(deviceArchive: WeatherArchiveDevice): List<OutdoorWeatherSample> {
+        var lastPressure: Measure? = null
+        return deviceArchive.snapshots
+            .sortedBy(::snapshotTimestamp)
+            .mapNotNull { snapshot ->
+                val temperature = selectPreferredMeasure(snapshot.measures, WeatherMetricType.TEMPERATURE)
+                val humidity = selectPreferredMeasure(snapshot.measures, WeatherMetricType.HUMIDITY)
+                val pressure = selectPreferredMeasure(snapshot.measures, WeatherMetricType.PRESSURE)
+
+                if (pressure != null) {
+                    lastPressure = pressure
+                }
+
+                val effectivePressure = pressure ?: lastPressure
+                if (temperature == null || humidity == null || effectivePressure == null) {
+                    return@mapNotNull null
+                }
+
+                OutdoorWeatherSample(
+                    timestamp = snapshot.timestamp,
+                    temperatureCelsius = temperature.measureValue,
+                    humidityPercent = humidity.measureValue,
+                    pressureValue = effectivePressure.measureValue,
+                    pressureUnit = effectivePressure.measureUnit,
+                )
+            }
+    }
+
+    private fun selectPreferredMeasure(
+        measures: List<Measure>,
+        metricType: WeatherMetricType,
+    ): Measure? {
+        return measures
+            .asSequence()
+            .filter { !it.sensorError && it.metricType() == metricType }
+            .sortedWith(
+                compareByDescending<Measure> { it.isOutdoor() }
+                    .thenBy { normalizeMeasureText(it.sensorPlace) }
+                    .thenBy { normalizeMeasureText(it.sensorName.orEmpty()) }
+                    .thenBy { normalizeMeasureText(it.measureName) },
+            )
+            .firstOrNull()
+    }
+
     private fun summarize(
-        device: WeatherArchiveDevice,
+        samples: List<OutdoorWeatherSample>,
         windowEnd: Instant,
         duration: Duration,
     ): WeatherWindowSummary {
         val windowStart = windowEnd.minus(duration)
-        val samples = device.samples
+        val windowSamples = samples
             .filter { sampleTimestamp(it) >= windowStart }
             .sortedBy(::sampleTimestamp)
-        require(samples.isNotEmpty()) {
+        require(windowSamples.isNotEmpty()) {
             "No archived weather samples are available for the requested time window."
         }
 
         return WeatherWindowSummary(
             from = windowStart.toString(),
             to = windowEnd.toString(),
-            sampleCount = samples.size,
+            sampleCount = windowSamples.size,
             temperature = aggregate(
-                samples = samples,
+                samples = windowSamples,
                 unit = "°C",
                 selector = OutdoorWeatherSample::temperatureCelsius,
                 threshold = 0.5,
             ),
             humidity = aggregate(
-                samples = samples,
+                samples = windowSamples,
                 unit = "%",
                 selector = OutdoorWeatherSample::humidityPercent,
                 threshold = 3.0,
             ),
             pressure = aggregate(
-                samples = samples,
-                unit = samples.last().pressureUnit,
+                samples = windowSamples,
+                unit = windowSamples.last().pressureUnit,
                 selector = OutdoorWeatherSample::pressureValue,
                 threshold = 1.0,
             ),
@@ -173,10 +225,14 @@ class OutdoorWeatherReportService(
         location = location,
     )
 
-    private fun sampleTimestamp(sample: OutdoorWeatherSample): Instant {
-        return runCatching { OffsetDateTime.parse(sample.timestamp).toInstant() }
-            .recoverCatching { Instant.parse(sample.timestamp) }
-            .getOrElse { error("Invalid timestamp '${sample.timestamp}' in weather archive.") }
+    private fun snapshotTimestamp(snapshot: ArchivedMeasurementSnapshot): Instant = parseTimestamp(snapshot.timestamp)
+
+    private fun sampleTimestamp(sample: OutdoorWeatherSample): Instant = parseTimestamp(sample.timestamp)
+
+    private fun parseTimestamp(value: String): Instant {
+        return runCatching { OffsetDateTime.parse(value).toInstant() }
+            .recoverCatching { Instant.parse(value) }
+            .getOrElse { error("Invalid timestamp '$value' in weather archive.") }
     }
 
     private fun round2(value: Double): Double = round(value * 100.0) / 100.0

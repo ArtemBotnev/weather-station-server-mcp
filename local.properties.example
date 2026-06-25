@@ -1,6 +1,7 @@
 weather.server.baseUrl=http://localhost:8080
 weather.archive.pollIntervalMinutes=5
-weather.archive.storageFile=build/weather-archive.json
+weather.archive.retentionDays=7
+weather.archive.storageFile=data_storage/weather-archive.json
 mcp.server.host=0.0.0.0
 mcp.server.port=8081
 mcp.server.path=/mcp

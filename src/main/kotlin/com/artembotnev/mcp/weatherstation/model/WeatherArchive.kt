@@ -13,5 +13,12 @@ data class WeatherArchiveDevice(
     val type: String,
     val name: String,
     val location: String,
-    val samples: List<OutdoorWeatherSample> = emptyList(),
+    val snapshots: List<ArchivedMeasurementSnapshot> = emptyList(),
+)
+
+@Serializable
+data class ArchivedMeasurementSnapshot(
+    val timestamp: String,
+    val timeZoneHours: Int,
+    val measures: List<Measure> = emptyList(),
 )
